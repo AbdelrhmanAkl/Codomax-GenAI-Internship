@@ -7,7 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from typing import Protocol
+
 from .embeddings import OllamaEmbeddingClient
+
+
+class EmbeddingClient(Protocol):
+    model: str
+    dimensions: int | None
+    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
 @dataclass(frozen=True)
@@ -64,7 +72,7 @@ def retrieve(
     chunks: list[DocumentChunk],
     top_k: int = 4,
     *,
-    embedding_client: OllamaEmbeddingClient | None = None,
+    embedding_client: EmbeddingClient | None = None,
     embeddings: Sequence[Sequence[float]] | None = None,
 ) -> list[tuple[DocumentChunk, float]]:
     """Return cosine-ranked pretrained semantic matches from the local embedding model."""

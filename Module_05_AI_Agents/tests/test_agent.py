@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from codomax_shared.agent import Agent, TOOL_SCHEMAS, dispatch_tool_call
-from codomax_shared.llm import LLMError, OllamaClient
+from codomax_shared.llm import GroqClient, LLMError, OllamaClient
 from codomax_shared.tools import current_datetime, safe_calculate, search_text
 
 
@@ -110,3 +110,109 @@ def test_real_ollama_model_selects_and_completes_calculator_tool():
     assert result["tool_results"]
     assert result["tool_results"][0] == {"tool": "calculator", "result": 391}
     assert "391" in result["answer"]
+
+
+def test_groq_agent_formats_tool_result_messages_with_call_id():
+    class GroqToolClient:
+        provider = "groq"
+
+        def __init__(self):
+            self.requests = []
+
+        def chat(self, messages, *, tools=None, **kwargs):
+            self.requests.append(list(messages))
+            if len(self.requests) == 1:
+                call = _call("calculator", {"expression": "17 * 23"}, "groq-call-123")
+                return {
+                    "content": "",
+                    "tool_calls": [call],
+                    "raw_message": {"role": "assistant", "content": "", "tool_calls": [call]},
+                    "model": "openai/gpt-oss-20b",
+                }
+            tool_message = next(message for message in messages if message["role"] == "tool")
+            assert tool_message["tool_call_id"] == "groq-call-123"
+            assert tool_message["name"] == "calculator"
+            assert '"result": 391' in tool_message["content"]
+            return {
+                "content": "The result is 391.",
+                "tool_calls": [],
+                "raw_message": {"role": "assistant", "content": "The result is 391."},
+                "model": "openai/gpt-oss-20b",
+            }
+
+    result = Agent(GroqToolClient()).run("Calculate 17 times 23.")
+    assert result["answer"] == "The result is 391."
+
+
+def test_groq_tool_calls_work_across_rounds_when_content_is_null(monkeypatch):
+    import json
+
+    responses = [
+        {
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [_call("calculator", {"expression": "17 * 23"}, "round-one")],
+                },
+                "finish_reason": "tool_calls",
+            }]
+        },
+        {
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [_call("current_datetime", {}, "round-two")],
+                },
+                "finish_reason": "tool_calls",
+            }]
+        },
+        {
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": "The calculation is 391.",
+                    "tool_calls": [],
+                },
+                "finish_reason": "stop",
+            }]
+        },
+    ]
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.value).encode()
+
+    def fake_urlopen(request, timeout):
+        requests.append(json.loads(request.data))
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    result = Agent(GroqClient("test-key")).run("Calculate 17 * 23 and get the time.")
+
+    assert result["answer"] == "The calculation is 391."
+    assert len(requests) == 3
+    tool_messages = [
+        message
+        for message in requests[-1]["messages"]
+        if message["role"] == "tool"
+    ]
+    assert [message["tool_call_id"] for message in tool_messages] == [
+        "round-one",
+        "round-two",
+    ]
+    assert [message["name"] for message in tool_messages] == [
+        "calculator",
+        "current_datetime",
+    ]

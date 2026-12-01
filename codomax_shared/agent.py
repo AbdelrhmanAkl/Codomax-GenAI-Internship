@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Protocol
 
 from .llm import LLMError, OllamaClient
 from .tools import TOOLS
@@ -52,6 +52,15 @@ _TOOL_FIELDS = {
 }
 
 
+class ToolCallingClient(Protocol):
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]: ...
+
+
 def _arguments(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         try:
@@ -64,7 +73,7 @@ def _arguments(value: Any) -> dict[str, Any]:
 
 
 def dispatch_tool_call(call: dict[str, Any], *, memory_text: str = "") -> dict[str, Any]:
-    """Validate an Ollama tool call and invoke only an allowlisted local function."""
+    """Validate a provider tool call and invoke only an allowlisted local function."""
     function = call.get("function")
     if not isinstance(function, dict):
         return {"tool": "unknown", "error": "Malformed tool call: missing function."}
@@ -87,11 +96,11 @@ def dispatch_tool_call(call: dict[str, Any], *, memory_text: str = "") -> dict[s
 
 
 class Agent:
-    """Ask the local LLM to choose tools, validate calls, execute, and return a final answer."""
+    """Ask a provider-compatible LLM to choose tools, execute them safely, and answer."""
 
     def __init__(
         self,
-        client: OllamaClient | None = None,
+        client: ToolCallingClient | None = None,
         *,
         max_tool_calls: int = 3,
         max_rounds: int = 4,
@@ -141,7 +150,7 @@ class Agent:
             if not calls:
                 return {
                     "answer": response["content"],
-                    "plan": [{"tool": name, "rationale": "Selected by the local LLM from the user request."} for name in used_tools],
+                    "plan": [{"tool": name, "rationale": "Selected by the model from the user request."} for name in used_tools],
                     "tool_results": executed,
                     "model": response["model"],
                 }
@@ -152,12 +161,26 @@ class Agent:
                 result = dispatch_tool_call(call, memory_text=memory_text)
                 executed.append(result)
                 used_tools.append(result["tool"])
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_name": result["tool"],
-                        "content": json.dumps(result, ensure_ascii=False, default=str),
-                    }
-                )
+                tool_content = json.dumps(result, ensure_ascii=False, default=str)
+                if getattr(self.client, "provider", "ollama") == "groq":
+                    tool_call_id = call.get("id")
+                    if not isinstance(tool_call_id, str) or not tool_call_id.strip():
+                        raise LLMError("Groq returned a tool call without a tool_call_id.")
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call_id,
+                            "name": result["tool"],
+                            "content": tool_content,
+                        }
+                    )
+                else:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_name": result["tool"],
+                            "content": tool_content,
+                        }
+                    )
         raise LLMError(f"Agent did not produce a final answer within {self.max_rounds} model rounds.")
 

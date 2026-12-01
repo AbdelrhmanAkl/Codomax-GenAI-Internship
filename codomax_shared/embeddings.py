@@ -1,4 +1,4 @@
-"""Semantic embeddings from a local Ollama embedding model."""
+"""Semantic embedding clients for Ollama and FastEmbed/ONNX."""
 
 from __future__ import annotations
 
@@ -7,11 +7,125 @@ import math
 import os
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from typing import Sequence
 
 
 class EmbeddingError(RuntimeError):
-    """Raised when local semantic embeddings cannot be generated."""
+    """Raised when semantic embeddings cannot be generated."""
+
+
+FASTEMBED_MULTILINGUAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+FASTEMBED_MULTILINGUAL_DIMENSIONS = 384
+
+
+@lru_cache(maxsize=2)
+def _load_fastembed_model(model_name: str, cache_dir: str | None = None):
+    """Load and cache one FastEmbed model process-wide."""
+    try:
+        from fastembed import TextEmbedding
+    except ImportError as exc:
+        raise EmbeddingError(
+            "FastEmbed is not installed. Install the project requirements to use Cloud embeddings."
+        ) from exc
+
+    try:
+        supported = {
+            item["model"]: item
+            for item in TextEmbedding.list_supported_models()
+            if isinstance(item, dict) and item.get("model")
+        }
+        if model_name not in supported:
+            raise EmbeddingError(
+                f"FastEmbed model '{model_name}' is not supported by the installed FastEmbed registry."
+            )
+        declared_dimensions = supported[model_name].get("dim")
+        model = (
+            TextEmbedding(model_name=model_name, cache_dir=cache_dir)
+            if cache_dir
+            else TextEmbedding(model_name=model_name)
+        )
+        return model, declared_dimensions
+    except EmbeddingError:
+        raise
+    except Exception as exc:
+        raise EmbeddingError(
+            f"Could not download or initialize FastEmbed model '{model_name}'. "
+            "Check network access and available disk space."
+        ) from exc
+
+
+class FastEmbedEmbeddingClient:
+    """Generate pretrained CPU/ONNX semantic vectors with FastEmbed."""
+
+    def __init__(
+        self,
+        model: str = FASTEMBED_MULTILINGUAL_MODEL,
+        cache_dir: str | None = None,
+    ):
+        self.model = model
+        self.cache_dir = cache_dir
+        self.dimensions: int | None = None
+        self._model = None
+
+    def _get_model(self):
+        if self._model is None:
+            try:
+                model, declared_dimensions = _load_fastembed_model(
+                    self.model,
+                    self.cache_dir,
+                )
+            except EmbeddingError:
+                raise
+            self._model = model
+            if isinstance(declared_dimensions, int) and declared_dimensions > 0:
+                self.dimensions = declared_dimensions
+        return self._model
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        if any(not isinstance(text, str) or not text.strip() for text in texts):
+            raise ValueError("Embedding inputs must be non-empty strings.")
+
+        model = self._get_model()
+        try:
+            vectors = list(model.embed(list(texts)))
+        except Exception as exc:
+            raise EmbeddingError(
+                f"FastEmbed inference failed for model '{self.model}'."
+            ) from exc
+
+        if len(vectors) != len(texts):
+            raise EmbeddingError(
+                f"FastEmbed returned {len(vectors)} vectors for {len(texts)} inputs."
+            )
+
+        checked: list[list[float]] = []
+        inferred_dimensions: int | None = None
+        for vector in vectors:
+            values = vector.tolist() if hasattr(vector, "tolist") else list(vector)
+            if not values:
+                raise EmbeddingError("FastEmbed returned an empty embedding vector.")
+            if any(
+                not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                for value in values
+            ):
+                raise EmbeddingError("FastEmbed returned non-finite embedding values.")
+            current_dimensions = len(values)
+            if inferred_dimensions is not None and current_dimensions != inferred_dimensions:
+                raise EmbeddingError("FastEmbed returned vectors with inconsistent dimensions.")
+            inferred_dimensions = current_dimensions
+            checked.append([float(value) for value in values])
+
+        if self.dimensions is not None and inferred_dimensions != self.dimensions:
+            raise EmbeddingError(
+                f"FastEmbed dimensions changed from {self.dimensions} to {inferred_dimensions} "
+                f"for model '{self.model}'."
+            )
+        self.dimensions = inferred_dimensions
+        return checked
 
 
 class OllamaEmbeddingClient:

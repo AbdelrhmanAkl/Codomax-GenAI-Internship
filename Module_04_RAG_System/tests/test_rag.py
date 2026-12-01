@@ -7,7 +7,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Module_04_RAG_System" / "app"))
 
-from codomax_shared.embeddings import EmbeddingError, OllamaEmbeddingClient
+from codomax_shared.embeddings import (
+    EmbeddingError,
+    FastEmbedEmbeddingClient,
+    OllamaEmbeddingClient,
+)
 from codomax_shared.llm import LLMError
 from codomax_shared.retrieval import DocumentChunk, chunk_documents, extract_file, retrieve
 from rag import ABSTENTION, MIN_RELEVANCE, VectorIndex, answer_question, build_index
@@ -162,3 +166,81 @@ def test_embedding_vectors_reject_dimension_changes(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda *args, **kwargs: FakeResponse())
     with pytest.raises(EmbeddingError, match="dimensions changed"):
         client.embed(["text"])
+
+
+def test_fastembed_client_uses_supported_registry_model(monkeypatch):
+    class FakeFastEmbedModel:
+        def __init__(self):
+            self.calls = 0
+
+        def embed(self, texts):
+            self.calls += 1
+            return [[0.1] * 384 for _text in texts]
+
+    fake_model = FakeFastEmbedModel()
+    monkeypatch.setattr(
+        "codomax_shared.embeddings._load_fastembed_model",
+        lambda model_name, cache_dir=None: (fake_model, 384),
+    )
+    client = FastEmbedEmbeddingClient()
+    vectors = client.embed(["مرحبا", "hello"])
+
+    assert client.model == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    assert client.dimensions == 384
+    assert len(vectors) == 2
+    assert len(vectors[0]) == 384
+
+
+def test_fastembed_empty_input_and_dimension_mismatch(monkeypatch):
+    monkeypatch.setattr(
+        "codomax_shared.embeddings._load_fastembed_model",
+        lambda model_name, cache_dir=None: (
+            type("BrokenModel", (), {"embed": lambda self, texts: [[0.1] * 2]})(),
+            384,
+        ),
+    )
+    client = FastEmbedEmbeddingClient()
+    assert client.embed([]) == []
+    with pytest.raises(ValueError, match="non-empty"):
+        client.embed([" "])
+    with pytest.raises(EmbeddingError, match="dimensions changed"):
+        client.embed(["text"])
+
+
+def test_cloud_rag_uses_groq_client_and_fastembed_without_ollama(monkeypatch):
+    class CloudEmbedding(FakeEmbedding):
+        model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        dimensions = 384
+
+        def embed(self, texts):
+            return [
+                ([1.0] + [0.0] * 383)
+                if ("refund" in text.lower() or "money back" in text.lower())
+                else ([0.0] * 384)
+                for text in texts
+            ]
+
+    class CloudGroq:
+        provider = "groq"
+
+        def chat(self, messages, *, model=None, **kwargs):
+            assert model == "openai/gpt-oss-20b"
+            return {
+                "content": "Refund timing is 5 to 10 business days.",
+                "tool_calls": [],
+                "raw_message": {"role": "assistant", "content": "Refund timing is 5 to 10 business days."},
+                "model": model,
+            }
+
+    index = build_index(
+        [("policy.txt", b"Refunds arrive within five business days.")],
+        embedding_client=CloudEmbedding(),
+    )
+    result = answer_question(
+        "When can I get my money back?",
+        index,
+        client=CloudGroq(),
+        model="openai/gpt-oss-20b",
+    )
+    assert result["model"] == "openai/gpt-oss-20b"
+    assert "5 to 10" in result["answer"]

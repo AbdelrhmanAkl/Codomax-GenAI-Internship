@@ -23,12 +23,12 @@ from rag import ABSTENTION, MIN_RELEVANCE, VectorIndex, build_index
 class CustomerSupportAssistant:
     """Retrieve policy evidence, run safe optional tools, and answer with bounded memory."""
 
-    def __init__(self, client: OllamaClient | None = None):
+    def __init__(self, client: Any | None = None):
         self.client = client or OllamaClient()
 
     @staticmethod
     def default_policy(
-        embedding_client: OllamaEmbeddingClient | None = None,
+        embedding_client: Any | None = None,
     ) -> VectorIndex:
         path = ROOT / "Module_04_RAG_System" / "data" / "customer_support_policy.txt"
         return build_index(

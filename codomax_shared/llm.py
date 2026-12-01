@@ -33,6 +33,7 @@ def estimate_tokens(text: str) -> int:
 
 class OllamaClient:
     """Synchronous client for Ollama's local HTTP API."""
+    provider = "ollama"
 
     def __init__(
         self,
@@ -175,6 +176,7 @@ class OllamaClient:
 
 class GroqClient:
     """OpenAI-compatible client for Groq-hosted language models."""
+    provider = "groq"
 
     BASE_URL = "https://api.groq.com/openai/v1"
     USER_AGENT = "Codomax-GenAI-Internship/1.0"
@@ -184,18 +186,24 @@ class GroqClient:
         "openai/gpt-oss-120b",
     }
 
-    def __init__(self, api_key: str, timeout: int = 60):
+    def __init__(
+        self,
+        api_key: str,
+        timeout: int = 60,
+        model: str | None = None,
+    ):
         if not api_key or not api_key.strip():
             raise LLMError("GROQ_API_KEY is missing.")
 
         self.api_key = api_key.strip()
         self.timeout = timeout
+        self.model = model or "openai/gpt-oss-20b"
 
     def chat(
         self,
         messages: list[dict[str, Any]],
         *,
-        model: str = "openai/gpt-oss-20b",
+        model: str | None = None,
         temperature: float = 0.2,
         num_predict: int = 512,
         tools: list[dict[str, Any]] | None = None,
@@ -212,8 +220,9 @@ class GroqClient:
                 "Provide messages with system, user, assistant, or tool roles."
             )
 
+        chosen_model = model or self.model
         payload = {
-            "model": model,
+            "model": chosen_model,
             "messages": messages,
             "temperature": temperature,
             "max_completion_tokens": num_predict,
@@ -222,7 +231,7 @@ class GroqClient:
 
         # GPT-OSS supports a separate reasoning field.
         # Disable its inclusion so the application receives the final answer.
-        if model in self.GPT_OSS_MODELS:
+        if chosen_model in self.GPT_OSS_MODELS:
             payload["include_reasoning"] = False
             payload["reasoning_effort"] = "low"
 
@@ -250,6 +259,7 @@ class GroqClient:
 
         except urllib.error.HTTPError as exc:
             details = exc.read().decode("utf-8", errors="replace")
+            details = details.replace(self.api_key, "[redacted]")
             raise LLMError(
                 f"Groq API error ({exc.code}): {details}"
             ) from exc
@@ -289,6 +299,8 @@ class GroqClient:
             raise LLMError("Groq returned malformed message content.")
 
         content = content.strip()
+        raw_message = dict(message)
+        raw_message["content"] = content
 
         if not content and not tool_calls:
             finish_reason = choice.get("finish_reason", "unknown")
@@ -318,8 +330,8 @@ class GroqClient:
         return {
             "content": content,
             "tool_calls": tool_calls,
-            "raw_message": message,
-            "model": result.get("model", model),
+            "raw_message": raw_message,
+            "model": result.get("model", chosen_model),
             "prompt_tokens": usage.get("prompt_tokens", 0),
             "completion_tokens": usage.get("completion_tokens", 0),
             "cost_usd": None,

@@ -6,10 +6,10 @@ A customer-support copilot answers questions using an approved policy corpus, hi
 
 ## Integrated components
 
-- **LLM:** Ollama local chat model.
+- **LLM:** Ollama locally or Groq Cloud.
 - **Prompt engineering:** explicit grounded answer and abstention instructions.
-- **RAG:** PDF/TXT extraction, word chunking, pretrained local `nomic-embed-text` vectors (768 dimensions on the verified model), ChromaDB cosine retrieval.
-- **Tool calling / agent:** local LLM selects native Ollama function calls; safe calculator, local time, and supplied-text search execute only after argument validation.
+- **RAG:** PDF/TXT extraction, word chunking, Ollama `nomic-embed-text` vectors locally (768 dimensions) or FastEmbed multilingual vectors in Cloud mode (384 dimensions), ChromaDB cosine retrieval.
+- **Tool calling / agent:** provider-native Ollama or Groq function calls; safe calculator, local time, and supplied-text search execute only after argument validation.
 - **Memory:** recent conversation messages in Streamlit session state.
 - **Trust:** retrieved source filenames/pages, visible tool results, explicit unsupported-question path.
 
@@ -30,6 +30,8 @@ python -m streamlit run Module_06_Capstone\app\app.py
 
 If the models are already installed, `ollama pull` is unnecessary. The app starts with the supplied sample policy; optionally upload the same organization's authorized PDF/TXT policy and build an index. The UI reports embedding model and vector dimensions.
 
+The provider selector initially chooses Groq Cloud; select **Local Ollama** in the sidebar for local-only use.
+
 ## Tests
 
 ```powershell
@@ -44,9 +46,9 @@ The included screenshot below is genuine. Capture any additional screenshots req
 
 The current workspace includes [`docs/support_copilot_actual.png`](docs/support_copilot_actual.png), captured from the running Streamlit app after a real local-model response combining a refund-policy question with a calculator request. The screenshot shows the semantic similarity/source passage and executed calculator plus document-search tools.
 
-## Free deployment options
+## Cloud deployment
 
-The application depends on a local Ollama HTTP service and local model files; hosted Streamlit Community Cloud does not provide this local service by default. Free deployment is feasible on a machine you control (e.g. demo over a private network after considering access controls), or on a free compute host that explicitly supports running Ollama and storing model files. Verify current provider limits and policies before deploying; there is no guaranteed free hosted GPU or model endpoint. Do not expose unauthenticated Ollama or private customer documents publicly.
+Select **Groq Cloud** and set `GROQ_API_KEY` in Streamlit Community Cloud Secrets. Cloud mode uses Groq text generation and a FastEmbed/ONNX multilingual embedding model on the Streamlit host, so it does not connect to your local Ollama service. The embedding model is downloaded on first use and cached in the app process. Set `OLLAMA_HOST` and Ollama models only for local mode.
 
 ## Architecture
 
@@ -54,4 +56,4 @@ See [`docs/architecture.md`](docs/architecture.md) for the Mermaid architecture 
 
 ## Limitations
 
-Embeddings use the pretrained local `nomic-embed-text` model. Semantic similarity is not calibrated confidence. ChromaDB indexes are in-memory for a session, so restart requires re-indexing. Scanned PDFs require OCR. Tool selection is LLM-driven but bounded to three validated allowlisted tools. No real customer information should be uploaded without permission. Human review remains necessary.
+Embeddings use pretrained `nomic-embed-text` locally or the multilingual FastEmbed/ONNX model in Groq Cloud mode. Semantic similarity is not calibrated confidence. ChromaDB indexes are in-memory for a session, so restart requires re-indexing. Scanned PDFs require OCR. Tool selection is LLM-driven but bounded to three validated allowlisted tools. Groq API pricing and rate limits are controlled by Groq; verify current terms. No real customer information should be uploaded without permission. Human review remains necessary.

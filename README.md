@@ -1,6 +1,6 @@
 # Codomax Generative AI Internship Workspace
 
-Six practical modules for Generative AI foundations, prompt engineering, local LLM applications, RAG, tool-using agents, and a customer-support capstone. Primary language: Python 3.11+. The default inference path uses free local Ollama; no paid API, credit card, or API key is required.
+Six practical modules for Generative AI foundations, prompt engineering, local LLM applications, RAG, tool-using agents, and a customer-support capstone. Primary language: Python 3.11+. Local Ollama mode needs no API key; optional Groq Cloud mode uses a provider API key and may be subject to Groq pricing and limits.
 
 ## Environment verified during implementation
 
@@ -32,7 +32,7 @@ python -m streamlit run Module_05_AI_Agents\app\app.py
 python -m streamlit run Module_06_Capstone\app\app.py
 ```
 
-The chat, agent, and capstone need an installed Ollama chat model. If needed, use `ollama pull qwen3:8b`. Modules 4 and 6 also require `ollama pull nomic-embed-text` for pretrained semantic vectors. The applications clearly report unavailable models/services; they do not substitute feature-hash or fake model output.
+The apps initially select **Groq Cloud**; choose **Local Ollama** in each sidebar for local use. In Local Ollama mode, the chat, agent, and capstone need an installed Ollama chat model. If needed, use `ollama pull qwen3:8b`. Modules 4 and 6 also require `ollama pull nomic-embed-text` for local semantic vectors. Groq Cloud mode uses Groq for chat and FastEmbed/ONNX for Module 4/6 embeddings; set `GROQ_API_KEY` in Streamlit Cloud Secrets or your local environment. The applications clearly report unavailable models/services; they do not substitute feature-hash or fake model output.
 
 For PDF vector search, RAG, and capstone, install their optional ChromaDB dependency:
 
@@ -40,9 +40,13 @@ For PDF vector search, RAG, and capstone, install their optional ChromaDB depend
 python -m pip install -r Module_04_RAG_System\requirements.txt
 ```
 
-Module 04 and the capstone use Ollama-native `nomic-embed-text` semantic embeddings (verified vector size: 768) stored/retrieved with ChromaDB cosine similarity. Module 05 and the capstone use local LLM-selected native tool calls, validated and dispatched against an allowlist.
+Module 04 and the capstone use provider-matched semantic embeddings (Ollama `nomic-embed-text`, 768 dimensions, or FastEmbed multilingual, 384 dimensions) stored/retrieved with ChromaDB cosine similarity. Module 05 and the capstone use provider-native tool calls, validated and dispatched against an allowlist.
 
 Create `.env` from `.env.example` if you want to configure `OLLAMA_HOST`, `OLLAMA_MODEL`, or `OLLAMA_EMBED_MODEL`. These applications use environment variables and require no secret key.
+
+## Streamlit Cloud provider mode
+
+Set `GROQ_API_KEY` in the Streamlit app secrets to enable Groq Cloud. Modules 04 and 06 use FastEmbed/ONNX on the Streamlit host for embeddings: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, verified at 384 dimensions. Modules 03 and 05 use Groq for generation. Cloud mode never calls `localhost:11434`; Ollama remains available as the provider selected for local Windows use.
 
 ## Modules
 
@@ -50,10 +54,10 @@ Create `.env` from `.env.example` if you want to configure `OLLAMA_HOST`, `OLLAM
 |---|---|---|
 | 01 — Generative AI Foundations | Concepts notebook, live three-configuration Ollama comparison, model comparison and responsible AI reports | [Module 01 README](Module_01_GenAI_Foundations/README.md) |
 | 02 — Prompt Engineering | Reusable email/CV/summary/coding/research templates and weak-vs-optimized notebook | [Module 02 README](Module_02_Prompt_Engineering/README.md) |
-| 03 — LLM Application | Streamlit local-model chat, history, system prompt, model settings, token/cost display, tests | [Module 03 README](Module_03_LLM_Application/README.md) |
-| 04 — RAG System | PDF/TXT ingestion, chunking, local vectors, ChromaDB, source citations, abstention, evaluation notebook | [Module 04 README](Module_04_RAG_System/README.md) |
-| 05 — AI Agents | Streamlit app, three bounded tools, visible plan, multi-step execution, safety tests | [Module 05 README](Module_05_AI_Agents/README.md) |
-| 06 — Capstone | Integrated customer-support copilot using local LLM, prompts, RAG, vectors, tools, and session memory | [Module 06 README](Module_06_Capstone/README.md) |
+| 03 — LLM Application | Streamlit Ollama/Groq chat, history, system prompt, model settings, token display, tests | [Module 03 README](Module_03_LLM_Application/README.md) |
+| 04 — RAG System | PDF/TXT ingestion, provider-matched vectors, ChromaDB, source citations, abstention, evaluation notebook | [Module 04 README](Module_04_RAG_System/README.md) |
+| 05 — AI Agents | Streamlit Ollama/Groq app, three bounded tools, visible plan, multi-step execution, safety tests | [Module 05 README](Module_05_AI_Agents/README.md) |
+| 06 — Capstone | Integrated support copilot using Ollama or Groq, prompts, RAG, vectors, tools, and session memory | [Module 06 README](Module_06_Capstone/README.md) |
 
 ## Tests
 

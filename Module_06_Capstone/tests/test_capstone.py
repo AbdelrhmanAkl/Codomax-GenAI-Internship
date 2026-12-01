@@ -109,3 +109,58 @@ def test_real_capstone_uses_semantic_retrieval_and_llm_selected_calculator():
     assert result["sources"][0][0].source == "customer_support_policy.txt"
     assert {"tool": "calculator", "result": 15} in result["tool_results"]
     assert "5 to 10 business days" in result["answer"]
+
+
+def test_cloud_capstone_sample_policy_uses_fastembed_and_groq_format():
+    class GroqCapstoneClient:
+        provider = "groq"
+
+        def __init__(self):
+            self.called_tools = False
+
+        def chat(self, messages, *, tools=None, **kwargs):
+            if not self.called_tools:
+                self.called_tools = True
+                call = {
+                    "id": "capstone-groq-call",
+                    "type": "function",
+                    "function": {"name": "calculator", "arguments": {"expression": "5 + 10"}},
+                }
+                return {
+                    "content": "",
+                    "tool_calls": [call],
+                    "raw_message": {"role": "assistant", "content": "", "tool_calls": [call]},
+                    "model": "openai/gpt-oss-20b",
+                }
+            tool_message = next(message for message in messages if message["role"] == "tool")
+            assert tool_message["tool_call_id"] == "capstone-groq-call"
+            assert tool_message["name"] == "calculator"
+            return {
+                "content": "The result is 15 and the policy lists 5 to 10 business days.",
+                "tool_calls": [],
+                "raw_message": {"role": "assistant", "content": "The result is 15."},
+                "model": "openai/gpt-oss-20b",
+            }
+
+    class CloudEmbedding(FakeEmbedding):
+        model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        dimensions = 384
+
+        def embed(self, texts):
+            return [
+                [1.0] + [0.0] * 383
+                if "refund" in text.lower() or "processing" in text.lower()
+                else [0.0] * 384
+                for text in texts
+            ]
+
+    assistant = CustomerSupportAssistant(GroqCapstoneClient())
+    index = assistant.default_policy(embedding_client=CloudEmbedding())
+    result = assistant.answer(
+        "Calculate 5 + 10 and tell me the refund processing time.",
+        index,
+    )
+
+    assert index.backend.endswith("(384-d)")
+    assert result["model"] == "openai/gpt-oss-20b"
+    assert {"tool": "calculator", "result": 15} in result["tool_results"]
