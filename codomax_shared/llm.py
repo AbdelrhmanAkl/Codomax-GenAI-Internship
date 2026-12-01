@@ -111,7 +111,8 @@ class OllamaClient:
         tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if not messages or any(
-            m.get("role") not in {"system", "user", "assistant", "tool"}
+            not isinstance(m, dict)
+            or m.get("role") not in {"system", "user", "assistant", "tool"}
             or not isinstance(m.get("content", ""), str)
             or (m.get("role") == "tool" and not tools)
             for m in messages
@@ -178,6 +179,11 @@ class GroqClient:
     BASE_URL = "https://api.groq.com/openai/v1"
     USER_AGENT = "Codomax-GenAI-Internship/1.0"
 
+    GPT_OSS_MODELS = {
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+    }
+
     def __init__(self, api_key: str, timeout: int = 60):
         if not api_key or not api_key.strip():
             raise LLMError("GROQ_API_KEY is missing.")
@@ -213,6 +219,12 @@ class GroqClient:
             "max_completion_tokens": num_predict,
             "stream": False,
         }
+
+        # GPT-OSS supports a separate reasoning field.
+        # Disable its inclusion so the application receives the final answer.
+        if model in self.GPT_OSS_MODELS:
+            payload["include_reasoning"] = False
+            payload["reasoning_effort"] = "low"
 
         if tools:
             payload["tools"] = tools
@@ -254,27 +266,57 @@ class GroqClient:
 
         choices = result.get("choices", [])
 
-        if not choices or not isinstance(choices[0], dict):
+        if not isinstance(choices, list) or not choices:
             raise LLMError("Groq returned no completion choices.")
 
-        message = choices[0].get("message", {})
+        choice = choices[0]
+
+        if not isinstance(choice, dict):
+            raise LLMError("Groq returned an invalid completion choice.")
+
+        message = choice.get("message", {})
 
         if not isinstance(message, dict):
             raise LLMError("Groq returned an invalid assistant message.")
 
-        content = message.get("content") or ""
+        content = message.get("content")
         tool_calls = message.get("tool_calls") or []
+
+        if content is None:
+            content = ""
 
         if not isinstance(content, str) or not isinstance(tool_calls, list):
             raise LLMError("Groq returned malformed message content.")
 
-        if not content.strip() and not tool_calls:
-            raise LLMError("Groq returned an empty assistant response.")
+        content = content.strip()
+
+        if not content and not tool_calls:
+            finish_reason = choice.get("finish_reason", "unknown")
+            reasoning = message.get("reasoning")
+
+            if reasoning:
+                detail = (
+                    "The model returned reasoning but no final answer. "
+                    "Try reducing the prompt length or selecting another model."
+                )
+            else:
+                detail = (
+                    "The model returned no text or tool calls. "
+                    "Try again or select another model."
+                )
+
+            raise LLMError(
+                f"Groq returned an empty assistant response "
+                f"(finish_reason: {finish_reason}). {detail}"
+            )
 
         usage = result.get("usage") or {}
 
+        if not isinstance(usage, dict):
+            usage = {}
+
         return {
-            "content": content.strip(),
+            "content": content,
             "tool_calls": tool_calls,
             "raw_message": message,
             "model": result.get("model", model),
