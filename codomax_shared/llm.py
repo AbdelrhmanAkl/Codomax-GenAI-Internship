@@ -176,12 +176,13 @@ class GroqClient:
     """OpenAI-compatible client for Groq-hosted language models."""
 
     BASE_URL = "https://api.groq.com/openai/v1"
+    USER_AGENT = "Codomax-GenAI-Internship/1.0"
 
     def __init__(self, api_key: str, timeout: int = 60):
-        if not api_key:
+        if not api_key or not api_key.strip():
             raise LLMError("GROQ_API_KEY is missing.")
 
-        self.api_key = api_key
+        self.api_key = api_key.strip()
         self.timeout = timeout
 
     def chat(
@@ -193,10 +194,13 @@ class GroqClient:
         num_predict: int = 512,
         tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        allowed_roles = {"system", "user", "assistant", "tool"}
+
         if not messages or any(
-            m.get("role") not in {"system", "user", "assistant", "tool"}
-            or not isinstance(m.get("content", ""), str)
-            for m in messages
+            not isinstance(message, dict)
+            or message.get("role") not in allowed_roles
+            or not isinstance(message.get("content", ""), str)
+            for message in messages
         ):
             raise ValueError(
                 "Provide messages with system, user, assistant, or tool roles."
@@ -218,7 +222,9 @@ class GroqClient:
             data=json.dumps(payload).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
+                "Accept": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": self.USER_AGENT,
             },
             method="POST",
         )
@@ -248,17 +254,24 @@ class GroqClient:
 
         choices = result.get("choices", [])
 
-        if not choices:
+        if not choices or not isinstance(choices[0], dict):
             raise LLMError("Groq returned no completion choices.")
 
         message = choices[0].get("message", {})
+
+        if not isinstance(message, dict):
+            raise LLMError("Groq returned an invalid assistant message.")
+
         content = message.get("content") or ""
         tool_calls = message.get("tool_calls") or []
+
+        if not isinstance(content, str) or not isinstance(tool_calls, list):
+            raise LLMError("Groq returned malformed message content.")
 
         if not content.strip() and not tool_calls:
             raise LLMError("Groq returned an empty assistant response.")
 
-        usage = result.get("usage", {})
+        usage = result.get("usage") or {}
 
         return {
             "content": content.strip(),
